@@ -1,0 +1,11 @@
+[Unit]
+Description=Work Log Service
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/php /var/www/work-log/work-log.php
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

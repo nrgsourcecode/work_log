@@ -1,0 +1,22 @@
+[Unit]
+Description=Work log site blocker and boot history
+After=local-fs.target
+# Keep restarting it, however often it stops
+StartLimitIntervalSec=0
+
+[Service]
+User=root
+Type=simple
+# The root-owned copy made by setup/install-site-blocker-service.sh, not the project folder
+ExecStart=/usr/bin/php /opt/work-log/current/site-blocker.php
+Environment=WORK_LOG_INSTALL_DIR=/opt/work-log
+Environment=WORK_LOG_STATE_DIR=/var/lib/work-log
+Environment=WORK_LOG_LOG_FILE=/var/lib/work-log/site-blocker.log
+# The installer puts in the project folder it was run from
+Environment=WORK_LOG_SETTINGS=/var/www/work-log/settings.json
+StateDirectory=work-log
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
