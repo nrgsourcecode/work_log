@@ -62,11 +62,13 @@ final readonly class BootRecord
 
     /**
      * @param float $timestamp seconds since the epoch
-     * @return string the local time in TIMEZONE, to the millisecond, as the table stores it
+     * @return string the local time in TIMEZONE, to the millisecond, as the table stores it - cut, never rounded up:
+     *     08:59:59.9996 is still 08:59:59.999
      */
     public static function formatTime(float $timestamp): string
     {
-        $milliseconds = (int) round($timestamp * 1000);
+        // To the whole microsecond first, as the system log keeps time: a float such as .512 is really .51199999...
+        $milliseconds = intdiv((int) round($timestamp * 1_000_000), 1000);
         $time = DateTimeImmutable::createFromFormat('U', (string) intdiv($milliseconds, 1000))
             ->setTimezone(new DateTimeZone(self::TIMEZONE));
 
