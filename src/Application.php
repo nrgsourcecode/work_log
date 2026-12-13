@@ -123,7 +123,12 @@ final class Application
             new WindowDetailRepository($database),
             new ActivityLogRepository($database),
             $installed ? new UpworkReminder(new UpworkTimer($shell), new ShellTheme($shell), new Notifier($shell)) : null,
-            $installed ? new BootHistoryWatch($this->bootHistoryAudit($this->bootRepository()), new SystemClock($shell), new Notifier($shell)) : null,
+            $installed ? new BootHistoryWatch(
+                $this->bootHistoryAudit($this->bootRepository()),
+                new SystemClock($shell),
+                new Notifier($shell),
+                new JsonFile($this->dataDirectory() . '/boot-history-notified.json'),
+            ) : null,
             new ScreenshotTaker($this->screenshotCamera(), $this->screenshotStore(), $errors),
             $database,
             $errors,
@@ -252,12 +257,21 @@ final class Application
      */
     private function screenshotStore(): ScreenshotStore
     {
-        $dataHome = $this->environment['XDG_DATA_HOME'] ?? ($this->environment['HOME'] ?? '') . '/.local/share';
         if ($this->testMode()) {
-            return new ScreenshotStore("$dataHome/work-log-test/screenshots");
+            return new ScreenshotStore($this->dataDirectory() . '/screenshots');
         }
 
-        return new ScreenshotStore($this->settingsFile()->load()->screenshotDirectory() ?? "$dataHome/work-log/screenshots");
+        return new ScreenshotStore($this->settingsFile()->load()->screenshotDirectory() ?? $this->dataDirectory() . '/screenshots');
+    }
+
+    /**
+     * The work log's folder in your data folder (~/.local/share/work-log), and the test mode's own beside it.
+     */
+    private function dataDirectory(): string
+    {
+        $dataHome = $this->environment['XDG_DATA_HOME'] ?? ($this->environment['HOME'] ?? '') . '/.local/share';
+
+        return $dataHome . ($this->testMode() ? '/work-log-test' : '/work-log');
     }
 
     /**

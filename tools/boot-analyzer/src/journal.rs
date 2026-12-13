@@ -148,6 +148,9 @@ pub fn read_files<T: Send>(paths: &[PathBuf], read: impl Fn(&JournalFile) -> T +
 
 pub struct JournalFile {
     file: File,
+    /// Whether this is one of the system's files (`system.journal`, archived as `system@...`), where the kernel's
+    /// and the services' entries go, rather than a user's (`user-1000.journal`), which only that user's session writes.
+    system: bool,
     size: u64,
     compact: bool,
     keyed_hash: bool,
@@ -176,8 +179,11 @@ impl JournalFile {
             return Ok(None);
         }
 
+        let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+
         Ok(Some(Self {
             file,
+            system: is_system_file(&name),
             size,
             compact: incompatible & INCOMPATIBLE_COMPACT != 0,
             keyed_hash: incompatible & INCOMPATIBLE_KEYED_HASH != 0,
@@ -188,6 +194,10 @@ impl JournalFile {
             field_hash_table: u64_at(&header, 120),
             field_buckets: u64_at(&header, 128) / 16,
         }))
+    }
+
+    pub fn is_system(&self) -> bool {
+        self.system
     }
 
     /// Calls `each` with every boot the file holds entries of, and its first and last entry in the file.
@@ -521,6 +531,12 @@ pub fn siphash24(data: &[u8], key: &[u8; 16]) -> u64 {
     v[0] ^ v[1] ^ v[2] ^ v[3]
 }
 
+/// `system.journal`, and archived `system@....journal` or `system@....journal~`, in the persistent or the runtime
+/// journal; not `user-1000.journal` and the like.
+pub fn is_system_file(name: &str) -> bool {
+    name == "system.journal" || name.starts_with("system@")
+}
+
 pub fn hex(id: &[u8; 16]) -> String {
     id.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -549,6 +565,16 @@ fn u64_at(bytes: &[u8], offset: usize) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tells_system_files_from_user_files() {
+        for name in ["system.journal", "system@4f0e3b1c2d5a4e6f8a9b0c1d2e3f4a5b-0000000000000001-0006618fc136cc11.journal", "system@0006618fc136cc11-1a2b3c4d5e6f7a8b.journal~"] {
+            assert!(is_system_file(name), "{name}");
+        }
+        for name in ["user-1000.journal", "user-1000@1177ba121a82489c9941cb8147f0a75e-000000000159b06a-0006618fc136cc11.journal", "systemd.journal"] {
+            assert!(!is_system_file(name), "{name}");
+        }
+    }
 
     // The test vectors from the SipHash paper's reference implementation: key 00..0f, message 00..(n-1).
     #[test]

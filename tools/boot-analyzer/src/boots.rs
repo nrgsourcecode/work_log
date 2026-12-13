@@ -5,6 +5,11 @@
 //! and without that, the first entry the log holds for the boot - unless that is not from the start of the boot.
 //! How long the firmware and the boot loader ran comes from the "Startup finished" entry.
 //!
+//! Whether the log still holds the start of a boot is judged by the system's files alone, which get the kernel's
+//! entries from the first seconds of the boot. A user's files can outlive them: with automatic login a session's
+//! first entry comes well within the first two minutes too, and would pass for the start of a boot whose start, and
+//! NTP entry, the log no longer has.
+//!
 //! Any program can write a log entry with any MESSAGE_ID and fields, so only entries from the timesyncd service
 //! and from systemd itself (PID 1) are believed: journald adds `_SYSTEMD_UNIT` and `_PID` itself and drops
 //! fields starting with `_` that a program sends, so no program can fake them.
@@ -19,7 +24,8 @@ const TIMESYNCD: &[u8] = b"_SYSTEMD_UNIT=systemd-timesyncd.service";
 const STARTUP_FINISHED: &[u8] = b"MESSAGE_ID=b07a249cd024414a82dd00cd181378ff";
 const SYSTEM_MANAGER: &[u8] = b"_PID=1";
 
-/// A boot's first entry comes this soon after Linux started, at most, if the log still holds the boot's start.
+/// A boot's first entry in the system's files comes this soon after Linux started, at most, if the log still holds
+/// the boot's start.
 const MAX_FIRST_ENTRY_MICROSECONDS: u64 = 120_000_000;
 /// systemd does not believe a firmware time over an hour either.
 const MAX_FIRMWARE_MILLISECONDS: u64 = 3_600_000;
@@ -45,6 +51,8 @@ pub struct StartupFinished {
 /// What one file says about boots.
 #[derive(Default)]
 pub struct FileFacts {
+    /// Whether the file is one of the system's (see `JournalFile::is_system`).
+    system: bool,
     boots: Vec<([u8; 16], Entry, Entry)>,
     syncs: Vec<TimeSync>,
     startups: Vec<StartupFinished>,
@@ -54,7 +62,7 @@ pub struct FileFacts {
 /// NTP set the clock and when startup finished.
 pub fn read_file(file: &JournalFile, wanted: Option<&HashSet<[u8; 16]>>) -> FileFacts {
     let is_wanted = |boot_id: &[u8; 16]| wanted.is_none_or(|wanted| wanted.contains(boot_id));
-    let mut facts = FileFacts::default();
+    let mut facts = FileFacts { system: file.is_system(), ..FileFacts::default() };
 
     file.boots(|boot_id, first, last| {
         if is_wanted(&boot_id) {
@@ -80,7 +88,7 @@ pub fn read_file(file: &JournalFile, wanted: Option<&HashSet<[u8; 16]>>) -> File
 
 /// Reads only which boots one file has entries of, with their first and last entry: all `list-boots` needs.
 pub fn read_boots(file: &JournalFile) -> FileFacts {
-    let mut facts = FileFacts::default();
+    let mut facts = FileFacts { system: file.is_system(), ..FileFacts::default() };
     file.boots(|boot_id, first, last| facts.boots.push((boot_id, first, last)));
     facts
 }
@@ -133,6 +141,8 @@ pub struct BootFacts {
     pub boot_id: [u8; 16],
     pub first: Entry,
     pub last: Entry,
+    /// The first entry in the system's files; None when only a user's files still hold the boot.
+    pub first_system: Option<Entry>,
     /// The first entry from timesyncd where NTP set the clock.
     pub sync: Option<TimeSync>,
     /// The first "Startup finished" entry from PID 1.
@@ -144,6 +154,7 @@ pub fn merge(files: Vec<FileFacts>) -> Vec<BootFacts> {
     struct Found {
         first: Entry,
         last: Entry,
+        first_system: Option<Entry>,
         sync: Option<TimeSync>,
         startup: Option<StartupFinished>,
     }
@@ -153,15 +164,14 @@ pub fn merge(files: Vec<FileFacts>) -> Vec<BootFacts> {
     let mut startups = Vec::new();
     for file in files {
         for (boot_id, first, last) in file.boots {
-            boots
-                .entry(boot_id)
-                .and_modify(|found| {
-                    let (mut earliest, mut latest) = (Some(found.first), Some(found.last));
-                    keep(&mut earliest, first, Ordering::Less);
-                    keep(&mut latest, last, Ordering::Greater);
-                    (found.first, found.last) = (earliest.unwrap(), latest.unwrap());
-                })
-                .or_insert(Found { first, last, sync: None, startup: None });
+            let found = boots.entry(boot_id).or_insert(Found { first, last, first_system: None, sync: None, startup: None });
+            let (mut earliest, mut latest) = (Some(found.first), Some(found.last));
+            keep(&mut earliest, first, Ordering::Less);
+            keep(&mut latest, last, Ordering::Greater);
+            (found.first, found.last) = (earliest.unwrap(), latest.unwrap());
+            if file.system {
+                keep(&mut found.first_system, first, Ordering::Less);
+            }
         }
         syncs.extend(file.syncs);
         startups.extend(file.startups);
@@ -185,7 +195,14 @@ pub fn merge(files: Vec<FileFacts>) -> Vec<BootFacts> {
 
     let mut boots: Vec<BootFacts> = boots
         .into_iter()
-        .map(|(boot_id, found)| BootFacts { boot_id, first: found.first, last: found.last, sync: found.sync, startup: found.startup })
+        .map(|(boot_id, found)| BootFacts {
+            boot_id,
+            first: found.first,
+            last: found.last,
+            first_system: found.first_system,
+            sync: found.sync,
+            startup: found.startup,
+        })
         .collect();
     sort_boots(&mut boots, |boot| &boot.first);
     boots
@@ -314,11 +331,16 @@ impl BootFacts {
         } else if let Some(startup) = &self.startup {
             // What the clock said when Linux started, by the entry's time and the uptime then. Not checked by NTP.
             started_at(&startup.entry)
-        } else if self.first.monotonic > MAX_FIRST_ENTRY_MICROSECONDS {
-            start_lost = true;
-            self.first.realtime as i64
         } else {
-            started_at(&self.first)
+            match &self.first_system {
+                Some(first) if first.monotonic <= MAX_FIRST_ENTRY_MICROSECONDS => started_at(first),
+                // The system's files no longer hold the start of the boot, or hold none of it: the first entry left
+                // anywhere is only an upper bound.
+                _ => {
+                    start_lost = true;
+                    self.first.realtime as i64
+                }
+            }
         };
 
         Measured {
@@ -350,6 +372,7 @@ mod tests {
             boot_id: [2; 16],
             first,
             last: first,
+            first_system: Some(first),
             sync: sync.map(|(realtime_usec, boottime_usec)| TimeSync { entry: first, realtime_usec, boottime_usec }),
             startup: startup.map(|(entry, message)| StartupFinished { entry, message: Some(message.to_string()) }),
         }
@@ -417,5 +440,41 @@ mod tests {
         // A first entry from long after the start: the log has lost the start of the boot.
         let measured = facts(entry(1_000_000_000, 121_000_000), None, None).measure();
         assert_eq!((measured.linux_started_at, measured.start_lost), (1_000_000_000, true));
+    }
+
+    #[test]
+    fn a_boot_only_a_users_files_still_hold_has_lost_its_start() {
+        // The session's first entry, 20 s in: early enough to pass for the start, but the system's files are gone.
+        let session = entry(1_000_000_000, 20_000_000);
+        let mut boot = facts(session, None, None);
+        boot.first_system = None;
+        let measured = boot.measure();
+        assert_eq!((measured.linux_started_at, measured.confirmed, measured.start_lost), (1_000_000_000, false, true));
+
+        // The system's files from later in the boot only: still lost, though a user's file goes back to the start.
+        boot.first_system = Some(entry(1_000_200_000, 200_000_000));
+        assert!(boot.measure().start_lost);
+    }
+
+    #[test]
+    fn merges_the_first_system_entry_of_each_boot() {
+        let file = |system: bool, first: Entry| FileFacts { system, boots: vec![([2; 16], first, first)], ..FileFacts::default() };
+        let kernel = entry(981_000_000, 1_000_000);
+        let session = entry(1_000_000_000, 20_000_000);
+        let system_later = entry(1_130_000_000, 150_000_000);
+        let system_latest = entry(1_180_000_000, 200_000_000);
+
+        // The system file with the start is gone; a user's file still goes back to the session's start.
+        let merged = merge(vec![file(true, system_latest), file(false, session), file(true, system_later)]);
+        assert_eq!(merged.len(), 1);
+        assert_eq!((merged[0].first, merged[0].first_system), (session, Some(system_later)));
+        assert!(merged[0].measure().start_lost);
+
+        let merged = merge(vec![file(true, system_latest), file(false, session), file(true, kernel)]);
+        assert_eq!((merged[0].first, merged[0].first_system), (kernel, Some(kernel)));
+        assert!(!merged[0].measure().start_lost);
+
+        let merged = merge(vec![file(false, session)]);
+        assert_eq!(merged[0].first_system, None);
     }
 }

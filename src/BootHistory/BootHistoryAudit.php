@@ -19,7 +19,8 @@ use WorkLog\System\JsonFile;
  * copy of it after that (the work log runs it every hour, and reboot-history.php --check): every row must be of a
  * boot in the log and match the time worked out from it, and the first boot of every day in the log must have a row.
  * That catches a row with a valid signature but a wrong time, which only someone who read the secret key with sudo
- * could make - as long as the log holds the boot: the archive is signed with the same key.
+ * could make - as long as the log holds the boot: the archive is signed with the same key. Rows of boots whose start
+ * the log no longer holds, nor the archive from before, cannot be checked, and are named together in one line.
  *
  * And the timestamps from authorities outside this machine (BootTimestamps), which no key here can make: that each is
  * of its row as the row is now, and in the slow check that each is signed by an authority, and those of the archive
@@ -169,9 +170,18 @@ final readonly class BootHistoryAudit
         $knownFrom = $boots === [] ? null : min(array_map(static fn (MeasuredBoot $boot): float => $boot->pressedAt, $boots));
 
         $problems = [];
+        $unchecked = [];
         foreach ($verified as $record) {
-            if (isset($bootsById[$record->bootId])) {
-                $problem = $this->mismatch($record, $bootsById[$record->bootId], isset($confirmedBoots[$record->bootId]));
+            $boot = $bootsById[$record->bootId] ?? null;
+            if ($boot !== null && $boot->startLost) {
+                // Neither the log nor the archive holds the start of that boot. The row of an earlier, unchecked
+                // time is left out when the boot has a row NTP checked: that one stands for the boot.
+                if ($record->confirmed || !isset($confirmedBoots[$record->bootId])) {
+                    $unchecked[] = $record;
+                }
+                $problem = null;
+            } elseif ($boot !== null) {
+                $problem = $this->mismatch($record, $boot, isset($confirmedBoots[$record->bootId]));
             } elseif ($knownFrom !== null && BootRecord::timestamp($record->pressedAt) > $knownFrom) {
                 $problem = sprintf('Row %d (%s) is of a boot that neither the system log nor the boot archive has, though they go back further.', $record->id, BootRecord::displayTime($record->pressedAt));
             } else {
@@ -182,21 +192,50 @@ final readonly class BootHistoryAudit
             }
         }
 
+        if ($unchecked !== []) {
+            $problems[] = self::uncheckedRows($unchecked);
+        }
+
         return [...$problems, ...$this->unrecordedBoots($records, $boots), ...$this->journal->archiveProblems()];
     }
 
     /**
+     * One line for all of them: they stay the same until the log deletes the rest of those boots, so the work log
+     * notifies about them once.
+     *
+     * @param non-empty-list<BootRecord> $records in the order they were recorded
+     */
+    private static function uncheckedRows(array $records): string
+    {
+        $first = $records[0];
+        if (count($records) === 1) {
+            return sprintf(
+                'Row %d (%s) cannot be checked: the system log no longer has the start of its boot, and the boot archive has no copy from before.',
+                $first->id,
+                BootRecord::displayTime($first->pressedAt)
+            );
+        }
+
+        $last = $records[count($records) - 1];
+
+        return sprintf(
+            '%d rows, from row %d (%s) to row %d (%s), cannot be checked: the system log no longer has the start of their boots, and the boot archive has no copy from before.',
+            count($records),
+            $first->id,
+            BootRecord::displayTime($first->pressedAt),
+            $last->id,
+            BootRecord::displayTime($last->pressedAt)
+        );
+    }
+
+    /**
+     * @param MeasuredBoot $boot a boot whose start the log or the archive holds
      * @param bool $bootConfirmed whether the boot also has a row whose time NTP checked
      */
     private function mismatch(BootRecord $record, MeasuredBoot $boot, bool $bootConfirmed): ?string
     {
         if ($bootConfirmed && !$record->confirmed) {
             // Recorded before NTP set the clock; the row recorded after it is compared instead.
-            return null;
-        }
-
-        if ($boot->startLost) {
-            // The log no longer holds the start of that boot.
             return null;
         }
 

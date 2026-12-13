@@ -46,7 +46,10 @@ async function readFocusedTab() {
         return PRIVATE_TAB;
     }
 
-    return { url: activeTab.url, title: activeTab.title || null };
+    // A page that shortens its own title can cut an emoji in half. JSON.stringify writes the half that is left as a
+    // lone \ud83d, which PHP refuses as a whole: the work log would then hear nothing while that tab is in front.
+    // toWellFormed() puts U+FFFD (�) in its place.
+    return { url: activeTab.url.toWellFormed(), title: activeTab.title ? activeTab.title.toWellFormed() : null };
 }
 
 async function publish(tab, force) {
