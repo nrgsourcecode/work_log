@@ -4,10 +4,16 @@ Last updated: 2026-12-13
 
 ## Where things stand
 
-- This folder is a git worktree of `/var/www/work-log` on branch `signed-tracking`. It is at `ce36869`, the same commit as `main`. Nothing built here is committed yet: `git status` shows 18 modified files and 17 untracked files or folders.
+- This folder is a git worktree of `/var/www/work-log` on branch `signed-tracking`. On 2026-12-13 nikola committed both branches: `89829e7` here and `8bf870d` on `main`, which holds the Chrome `ExtensionWatch` from 2026-12-11.
+- **`git merge main` is in progress.** The only conflict was in `src/Application.php` (`chromeBridgeServer()`). Claude resolved it on 2026-12-13:
+  - It keeps this branch's version: `BridgeServer` takes a port, and test mode uses 9877.
+  - It keeps `testRun()` and `screenshotsPage()`, which main's side of the conflict would have dropped.
+  - It uses main's `chromeExtensionPath()` helper.
+  - It passes `php -l`, and the bridge and `ChromeHandler` construct fine.
+  - Still to do (nikola): `git add src/Application.php` and commit the merge.
+- After the merge, test mode also runs `ExtensionWatch` and reads the live tracker's tab file in `/tmp`. If the extension stops reporting, the warning comes twice. The test-mode warning names the worktree's extension folder, but the extension must keep being loaded from `/var/www/work-log`.
 - Nothing from this branch is installed. The live tracker and site blocker run from `/var/www/work-log`. Never run `work-log.php` or `site-blocker.php` from here, because stopping them powers the machine off. Use `php work-log-test.php` (test mode, database `work_log_test`, port 9877) instead.
 - The planned rename to `/var/www/work-log-test` (`git worktree move`, done by nikola) hasn't happened yet.
-- `/var/www/work-log` (main) has its own uncommitted change from 2026-12-11: `src/Chrome/ExtensionWatch.php`, plus edits to `Application.php`, `ChromeHandler.php`, `TabState.php` and the Chrome extension. This branch doesn't have that change, and both sides edit `Application.php` and `ChromeHandler.php`, so expect conflicts when merging.
 
 ## Access (2026-12-13)
 
@@ -18,7 +24,7 @@ Last updated: 2026-12-13
 - Only this worktree is shared. `/var/www/work-log` stays read-only for Claude.
 - Test mode reads `settings.json` and the GNOME session, so nikola probably has to start it.
 
-## Built on this branch (2026-12-07/08), uncommitted, not installed
+## Built on this branch (2026-12-07/08), committed 2026-12-13, not installed
 
 - **Boot history**
   - The signed, hash-chained `boots` rows move out of MySQL into `/var/lib/work-log/boot-history.sqlite`.
