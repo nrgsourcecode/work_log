@@ -10,7 +10,11 @@ namespace WorkLog\Chrome;
  */
 final readonly class TabState
 {
-    public function __construct(public ?string $url, public ?string $title)
+    /**
+     * @param float|null $sentAt when the extension sent the report, in seconds since the epoch; null from
+     *                           a version of the extension older than the timestamp
+     */
+    public function __construct(public ?string $url, public ?string $title, public ?float $sentAt = null)
     {
     }
 
@@ -23,16 +27,24 @@ final readonly class TabState
 
         $url = $data['url'] ?? null;
         $title = $data['title'] ?? null;
+        $sentAt = $data['sentAt'] ?? null;
 
         if (($url !== null && !is_string($url)) || ($title !== null && !is_string($title))) {
             return null;
         }
 
-        return new self($url, $title);
+        if ($sentAt !== null && !is_int($sentAt) && !is_float($sentAt)) {
+            return null;
+        }
+
+        return new self($url, $title, $sentAt === null ? null : (float) $sentAt);
     }
 
     public function toJson(): string
     {
-        return json_encode(['url' => $this->url, 'title' => $this->title], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
+        return json_encode(
+            ['url' => $this->url, 'title' => $this->title, 'sentAt' => $this->sentAt],
+            JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR
+        );
     }
 }

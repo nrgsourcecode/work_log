@@ -23,6 +23,7 @@ use WorkLog\BootHistory\TimestampAuthority;
 use WorkLog\BootHistory\TimestampVerifier;
 use WorkLog\Chrome\BridgeRequestHandler;
 use WorkLog\Chrome\BridgeServer;
+use WorkLog\Chrome\ExtensionWatch;
 use WorkLog\Chrome\TabStateStore;
 use WorkLog\Config\SettingsFile;
 use WorkLog\Database\Database;
@@ -111,7 +112,7 @@ final class Application
             new ApplicationRepository($database),
             new PatternRepository($database),
             new AddUserDialogGuard(new AccessibilityBus($shell), $shell),
-            [new DbeaverHandler(), new ChromeHandler($this->tabStateStore()), new CodeHandler()],
+            [new DbeaverHandler(), $this->chromeHandler(), new CodeHandler()],
             $errors,
         );
 
@@ -132,7 +133,7 @@ final class Application
 
     public function chromeBridgeServer(): BridgeServer
     {
-        $config = json_decode((string) file_get_contents($this->rootPath . '/setup/chrome-extension/config.json'), true);
+        $config = json_decode((string) file_get_contents($this->chromeExtensionPath() . '/config.json'), true);
         $port = $this->testMode() ? TestRun::PORT : (int) $config['server']['port'];
 
         return new BridgeServer($this->shell(), $port, $this->rootPath . '/public');
@@ -387,5 +388,18 @@ final class Application
     private function tabStateStore(): TabStateStore
     {
         return new TabStateStore(sys_get_temp_dir() . '/work-log-chrome-tab.json');
+    }
+
+    private function chromeHandler(): ChromeHandler
+    {
+        $tabs = $this->tabStateStore();
+        $shell = $this->shell();
+
+        return new ChromeHandler($tabs, new ExtensionWatch(new SystemClock($shell), new Notifier($shell), $this->chromeExtensionPath()));
+    }
+
+    private function chromeExtensionPath(): string
+    {
+        return $this->rootPath . '/setup/chrome-extension';
     }
 }

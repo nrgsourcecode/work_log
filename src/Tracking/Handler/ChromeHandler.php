@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace WorkLog\Tracking\Handler;
 
+use WorkLog\Chrome\ExtensionWatch;
 use WorkLog\Chrome\TabStateStore;
 use WorkLog\Tracking\WindowDetails;
 use WorkLog\Tracking\WindowTitle;
@@ -19,7 +20,7 @@ final readonly class ChromeHandler implements WindowHandler
     // patterns in the database already have.
     private const WINDOW_TITLE_SUFFIX = ' - Google Chrome';
 
-    public function __construct(private TabStateStore $tabs)
+    public function __construct(private TabStateStore $tabs, private ExtensionWatch $extension)
     {
     }
 
@@ -31,6 +32,8 @@ final readonly class ChromeHandler implements WindowHandler
     public function handle(WindowDetails $details): void
     {
         $tab = $this->tabs->load();
+        $this->extension->check($tab);
+
         $url = trim((string) $tab?->url);
 
         if (!$url) {

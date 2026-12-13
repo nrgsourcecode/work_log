@@ -10,6 +10,8 @@ The extension reports the url and the title of the focused tab together, in one 
 
 After changing anything in `setup/chrome-extension`, reload the extension on `chrome://extensions`.
 
+Chrome loads an unpacked extension from its folder every time it starts, and drops it without a word once the folder is gone: moving, renaming or deleting this project takes the extension out of Chrome. To catch that, the extension also reports every half minute when nothing has changed, and every report carries the time it was sent (`sentAt`, seconds since the epoch). While Chrome has the focus and the last report is more than a minute and a half old, the work log notifies you, and again every half hour as long as it lasts. A report without the time comes from an older copy of the extension: its urls are still logged, and the notification asks you to reload it.
+
 To read File names from code, the following is required:
 
 - `${activeEditorLong}` in 'Window: Title' setting
@@ -122,7 +124,7 @@ Classes in `src/`:
 
 - `Tracking` – the main loop (`ActivityTracker`), working out what is on screen (`ActiveWindowResolver`), patterns, and the database tables
 - `Tracking/Handler` – what is special about the windows of one application (Chrome, VS Code / Cursor, DBeaver). To support another application, add a `WindowHandler` and list it in `Application`.
-- `Chrome` – the bridge between the extension and the tracker
+- `Chrome` – the bridge between the extension and the tracker, and the notification when the extension stops reporting (`ExtensionWatch`)
 - `Desktop` – GNOME: window list, idle time, notifications, shell theme
 - `Accessibility` – closes GNOME Settings when its "Add User" dialog is opened
 - `Upwork` – the reminder to start or stop the Upwork timer
