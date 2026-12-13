@@ -4,6 +4,11 @@ const REQUEST_TIMEOUT_MS = 5000;
 // Developer tools windows are left out on purpose: time spent in them counts for the page they inspect.
 const WINDOW_TYPES = ['normal', 'popup', 'app'];
 
+// The focused tab is also sent every half minute when nothing has changed. That lets the work log
+// tell a missing extension from a quiet one, and notify when Chrome is no longer being tracked.
+const HEARTBEAT_ALARM = 'heartbeat';
+const HEARTBEAT_PERIOD_MINUTES = 0.5;
+
 let endpointUrl = null;
 let lastPublished = null;
 let syncing = false;
@@ -45,9 +50,10 @@ async function readFocusedTab() {
 }
 
 async function publish(tab, force) {
-    const body = JSON.stringify(tab);
+    // Compared without the time it is sent, which differs every time
+    const state = JSON.stringify(tab);
 
-    if (!force && body === lastPublished) {
+    if (!force && state === lastPublished) {
         return;
     }
 
@@ -62,12 +68,13 @@ async function publish(tab, force) {
                 'Content-Type': 'application/json'
             },
 
-            body: body,
+            // In seconds since the epoch, as PHP's microtime(true): the work log sees how old the report is
+            body: JSON.stringify({ ...tab, sentAt: Date.now() / 1000 }),
             signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
         });
 
         if (response.ok) {
-            lastPublished = body;
+            lastPublished = state;
         }
     } catch (e) {
         // PHP daemon not running
@@ -114,5 +121,19 @@ chrome.windows.onFocusChanged.addListener(
 );
 
 chrome.webNavigation.onHistoryStateUpdated.addListener(() => sync());
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name === HEARTBEAT_ALARM) {
+        sync(true);
+    }
+});
+
+// An alarm outlives the service worker, so it is only created when it is missing: creating it on
+// every wake-up would restart its period each time. Chrome may drop it when it restarts.
+chrome.alarms.get(HEARTBEAT_ALARM).then((alarm) => {
+    if (!alarm) {
+        chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: HEARTBEAT_PERIOD_MINUTES });
+    }
+});
 
 sync(true);
