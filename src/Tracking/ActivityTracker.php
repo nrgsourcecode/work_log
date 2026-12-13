@@ -12,19 +12,25 @@ use WorkLog\Config\SettingsFile;
 use WorkLog\Database\Database;
 use WorkLog\Database\DatabaseException;
 use WorkLog\Logging\ErrorReporter;
+use WorkLog\Screenshots\ScreenshotTaker;
 use WorkLog\System\TamperProtection;
 use WorkLog\Upwork\UpworkReminder;
 
 final readonly class ActivityTracker
 {
+    /**
+     * @param ?TamperProtection $tamperProtection null, $upworkReminder and $bootHistoryWatch too, in the test mode,
+     *     which leaves them to the installed work log
+     */
     public function __construct(
         private SettingsFile $settingsFile,
-        private TamperProtection $tamperProtection,
+        private ?TamperProtection $tamperProtection,
         private ActiveWindowResolver $activeWindows,
         private WindowDetailRepository $windowDetails,
         private ActivityLogRepository $activityLog,
-        private UpworkReminder $upworkReminder,
-        private BootHistoryWatch $bootHistoryWatch,
+        private ?UpworkReminder $upworkReminder,
+        private ?BootHistoryWatch $bootHistoryWatch,
+        private ScreenshotTaker $screenshots,
         private Database $database,
         private ErrorReporter $errors,
         private Stopwatch $stopwatch,
@@ -42,7 +48,7 @@ final readonly class ActivityTracker
     {
         $settings = $this->settingsFile->load();
 
-        $this->tamperProtection->enforce();
+        $this->tamperProtection?->enforce();
 
         sleep($settings->refreshInterval());
 
@@ -50,8 +56,11 @@ final readonly class ActivityTracker
         $date = Workday::dateFor($now, $settings->workdayStart());
 
         try {
-            $this->track($settings, $date);
-            $this->bootHistoryWatch->check();
+            $window = $this->track($settings, $date);
+            if ($window !== null) {
+                $this->screenshots->tick($settings, $window, microtime(true));
+            }
+            $this->bootHistoryWatch?->check();
         } catch (DatabaseException $exception) {
             $this->errors->report($exception->getMessage());
         } finally {
@@ -59,11 +68,14 @@ final readonly class ActivityTracker
         }
     }
 
-    private function track(Settings $settings, string $date): void
+    /**
+     * @return ?WindowDetails the window the time was logged under, with its id
+     */
+    private function track(Settings $settings, string $date): ?WindowDetails
     {
         $window = $this->activeWindows->resolve($settings);
         if ($window === null) {
-            return;
+            return null;
         }
 
         $details = $window->details;
@@ -81,13 +93,14 @@ final readonly class ActivityTracker
         // it stays there and goes to the next window that can be logged.
         $seconds = $this->stopwatch->lap();
 
-        $this->upworkReminder->check($details->projectId, $window->applicationPath, $settings);
+        $this->upworkReminder?->check($details->projectId, $window->applicationPath, $settings);
 
         if ($activityLogId === null) {
             $this->activityLog->create($details->id, $date, $seconds);
-            return;
+        } else {
+            $this->activityLog->addSeconds($activityLogId, $seconds);
         }
 
-        $this->activityLog->addSeconds($activityLogId, $seconds);
+        return $details;
     }
 }

@@ -18,7 +18,9 @@ use WorkLog\System\Clock;
  * it records what the unchecked clock says, marked as not confirmed, and records the boot again if NTP sets the
  * clock later in the boot.
  *
- * Once after every start, it also records the first boots of the days in the system log that have no row yet.
+ * Once after every start, it also records the first boots of the days in the system log that have no row yet, and
+ * copies what the log says about every earlier boot into the boot archive (BootArchive), which outlives the log.
+ * And it has the newest rows of both timestamped by an authority outside this machine (BootTimestamper).
  */
 final class BootRecorder
 {
@@ -33,6 +35,7 @@ final class BootRecorder
     /** @var ?list<MeasuredBoot> */
     private ?array $journalBoots = null;
     private bool $importedJournal = false;
+    private bool $archivedJournal = false;
     private ?string $lastError = null;
 
     public function __construct(
@@ -40,7 +43,9 @@ final class BootRecorder
         private readonly FirmwareTimer $firmware,
         private readonly JournalBoots $journal,
         private readonly BootRepository $repository,
+        private readonly BootTableMove $tableMove,
         private readonly BootChain $chain,
+        private readonly BootTimestamper $timestamper,
         private readonly FirstBootOfDay $firstBootOfDay,
         private readonly Logger $logger,
     ) {
@@ -52,11 +57,41 @@ final class BootRecorder
     public function tick(): void
     {
         try {
+            // Until the table is in place, nothing is recorded; it is tried again on the next tick.
+            $this->tableMove->run();
             $this->importJournal();
             $this->recordCurrentBoot();
         } catch (Throwable $exception) {
             $this->reportError($exception);
         }
+
+        // Each apart from the above, so that a problem with the archive, or being offline, cannot keep a boot from being
+        // recorded - nor one of them the other.
+        try {
+            $this->archiveJournal();
+        } catch (Throwable $exception) {
+            $this->reportError($exception);
+        }
+        try {
+            $this->timestamper->tick();
+        } catch (Throwable $exception) {
+            $this->reportError($exception);
+        }
+    }
+
+    /**
+     * Once per start - once per boot - copies what the system log says about the boots before this one into the
+     * boot archive, while the log still holds them.
+     */
+    private function archiveJournal(): void
+    {
+        if ($this->archivedJournal) {
+            return;
+        }
+
+        // Even when it fails: the next start tries again, months before the log deletes anything it has not copied.
+        $this->archivedJournal = true;
+        $this->journal->archiveFinishedBoots($this->clock->bootId(), $this->clock->wallTime());
     }
 
     private function importJournal(): void

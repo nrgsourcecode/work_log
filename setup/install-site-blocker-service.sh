@@ -2,6 +2,9 @@
 # Installs the site blocker as a system service that runs a root-owned copy of the code in
 # /opt/work-log/current, so that editing the project folder does not change what runs as root.
 #
+# The boot analyzer (tools/boot-analyzer), which the service runs to read the system log, is built here with
+# cargo and goes into the same copy, so it waits along with the code.
+#
 # The first install goes live at once. A later one is only staged in /opt/work-log/pending: the
 # running blocker switches to it once it has waited as long as a site taken off the list does
 # (72 hours). php site-blocker-status.php shows when. The systemd unit goes with the code and waits
@@ -31,10 +34,15 @@ if [ -n "$links" ]; then
     exit 1
 fi
 
+# Built as you, before anything is changed. cargo is often only in ~/.cargo/bin, which not every shell has on its PATH.
+cargo=$(command -v cargo || echo "$HOME/.cargo/bin/cargo")
+"$cargo" build --release --quiet --manifest-path "$project_dir/tools/boot-analyzer/Cargo.toml"
+
 # The code is copied as a whole and only then moved into place, so the blocker never sees half of it.
 sudo mkdir -p "$install_dir"
 incoming=$(sudo mktemp -d "$install_dir/incoming.XXXXXX")
 sudo cp -r "$project_dir/bootstrap.php" "$project_dir/site-blocker.php" "$project_dir/src" "$incoming/"
+sudo install -D -m 0755 "$project_dir/tools/boot-analyzer/target/release/boot-analyzer" "$incoming/bin/boot-analyzer"
 sed "s#/var/www/work-log#$project_dir#g" "$setup_dir/$service_name.service" | sudo tee "$incoming/$service_name.service" > /dev/null
 sudo chown -R root:root "$incoming"
 sudo chmod -R u=rwX,go=rX "$incoming"

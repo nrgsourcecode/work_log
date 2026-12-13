@@ -1,0 +1,13 @@
+[package]
+name = "boot-analyzer"
+version = "0.1.0"
+edition = "2024"
+description = "Reads what the systemd journal says about each boot - when it started, NTP, how long the firmware ran - from the journal files' own indexes"
+publish = false
+
+[dependencies]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"

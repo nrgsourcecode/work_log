@@ -8,12 +8,14 @@ use WorkLog\BootHistory\BootHistoryAudit;
 use WorkLog\BootHistory\BootRecord;
 use WorkLog\BootHistory\BootRepository;
 use WorkLog\BootHistory\FirstBootOfDay;
+use WorkLog\BootHistory\TimestampToken;
 use WorkLog\Database\DatabaseException;
 
 /**
- * When the power button was pressed on each workday, from the boots table. Every row gets the quick check
- * first, and a row that fails it is left out and listed under the problems. The slow check against the system
- * log runs only when asked for: the work log runs it every hour anyway, and notifies when it finds something.
+ * When the power button was pressed on each workday, from the boots table, and when a timestamp authority outside
+ * this machine first vouched for the row. Every row gets the quick check first, and a row that fails it is left out
+ * and listed under the problems. The slow check - against the system log, and of the timestamps' signatures - runs
+ * only when asked for: the work log runs it every hour anyway, and notifies when it finds something.
  */
 final readonly class RebootHistory
 {
@@ -32,15 +34,17 @@ final readonly class RebootHistory
         try {
             $records = $this->repository->all();
         } catch (DatabaseException $exception) {
-            return "Could not read the boots table - it is created by the statement in work-log.sql.\n{$exception->getMessage()}\n";
+            return "Could not read the boots table, which the site blocker service keeps in /var/lib/work-log/boot-history.sqlite.\n{$exception->getMessage()}\n";
         }
 
         [$verified, $problems] = $this->audit->verify($records);
+        [$timestamps, $timestampProblems] = $this->audit->timestamps($records, $compareWithJournal);
+        $problems = [...$problems, ...$timestampProblems];
         if ($compareWithJournal) {
             $problems = [...$problems, ...$this->audit->compareWithJournal($records, $verified)];
         }
 
-        $lines = $this->firstBootOfEachDay($verified);
+        $lines = $this->firstBootOfEachDay($verified, $timestamps);
         if ($lines === []) {
             $lines[] = 'No boots are recorded yet.';
         }
@@ -53,7 +57,7 @@ final readonly class RebootHistory
             }
         } elseif ($compareWithJournal) {
             $lines[] = '';
-            $lines[] = 'No problems: every row passes the checks, and matches the system log where it still holds the boot.';
+            $lines[] = 'No problems: every row passes the checks, and matches the system log, or the boot archive where the log no longer holds the boot.';
         }
 
         return implode("\n", $lines) . "\n";
@@ -61,9 +65,10 @@ final readonly class RebootHistory
 
     /**
      * @param list<BootRecord> $records
+     * @param array<int, array{authority: string, token: TimestampToken}> $timestamps by row id, the one that covers it
      * @return list<string>
      */
-    private function firstBootOfEachDay(array $records): array
+    private function firstBootOfEachDay(array $records, array $timestamps): array
     {
         // A boot recorded again once NTP set the clock: only that row counts.
         $confirmedBoots = [];
@@ -83,10 +88,25 @@ final readonly class RebootHistory
             if ($record->firmwareMs === null) {
                 $notes[] = 'firmware time unknown, so this is when Linux started';
             }
+            if (isset($timestamps[$record->id])) {
+                $notes[] = self::timestampNote($record, $timestamps[$record->id]);
+            }
 
             $lines[] = BootRecord::displayTime($record->pressedAt) . ($notes === [] ? '' : '  (' . implode('; ', $notes) . ')');
         }
 
         return $lines;
+    }
+
+    /**
+     * @param array{authority: string, token: TimestampToken} $timestamp
+     */
+    private static function timestampNote(BootRecord $record, array $timestamp): string
+    {
+        // D Y-m-d H:i:s
+        $stampedAt = BootRecord::displayTime(BootRecord::formatTime($timestamp['token']->time));
+        $sameDay = substr($stampedAt, 0, 14) === substr(BootRecord::displayTime($record->pressedAt), 0, 14);
+
+        return $sameDay ? "timestamped by {$timestamp['authority']} at " . substr($stampedAt, 15) : "timestamped by {$timestamp['authority']} on $stampedAt";
     }
 }

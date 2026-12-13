@@ -139,27 +139,6 @@ CREATE TABLE `activity_log` (
     FOREIGN KEY (`window_detail_id`) REFERENCES `window_details` (`id`) ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=innodb DEFAULT CHARSET=utf8mb4;
 
--- When the power button was pressed for the first boot of each workday, written by the site blocker service (root).
--- Every row holds the hash of the row before it and a signature made with a key only root can read,
--- so reboot-history.php shows any row that was changed, added or deleted afterwards.
-CREATE TABLE `boots` (
-    `id` INTEGER NOT NULL PRIMARY KEY,
-    `boot_id` CHAR(32) NOT NULL,
-    `pressed_at` DATETIME(3) NOT NULL,
-    -- How long the firmware and the boot loader ran before Linux started; NULL when unknown
-    `firmware_ms` INTEGER NULL,
-    -- Whether NTP had checked the clock the time was worked out from
-    `confirmed` BOOLEAN NOT NULL,
-    -- live: recorded during the boot; journal: worked out later from the system log
-    `source` VARCHAR(10) NOT NULL,
-    `recorded_at` DATETIME(3) NOT NULL,
-    `previous_hash` CHAR(64) NOT NULL,
-    `hash` CHAR(64) NOT NULL,
-    `signature` CHAR(128) NOT NULL,
-    KEY (`boot_id`),
-    KEY (`pressed_at`)
-) ENGINE=innodb DEFAULT CHARSET=utf8mb4;
-
 CREATE OR REPLACE VIEW base_view_detailed AS
 SELECT
     al.date AS date,

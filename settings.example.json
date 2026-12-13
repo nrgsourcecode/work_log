@@ -12,5 +12,11 @@
     },
     "enableLogging": false,
     "upworkEnabledProjectIds": [],
-    "blockedWebsites": []
+    "blockedWebsites": [],
+    "screenshots": {
+        "enabled": false,
+        "intervalMinutes": 10,
+        "keepMonths": 3,
+        "maxGigabytes": 5
+    }
 }

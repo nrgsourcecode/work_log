@@ -10,7 +10,8 @@ use WorkLog\Tracking\WindowTitle;
 
 final readonly class ChromeHandler implements WindowHandler
 {
-    private const PRIVATE_TITLE = 'PRIVATE_BROWSING';
+    // An incognito window: neither its url nor its title is known.
+    public const PRIVATE_TITLE = 'PRIVATE_BROWSING';
     private const MAX_URL_LENGTH = 512;
 
     // Chrome shows "<tab title> - Google Chrome" as the window title. The extension reports the

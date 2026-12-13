@@ -29,6 +29,11 @@ final class WindowDetails
         return new self(activityId: self::IDLE_ACTIVITY_ID, windowTitle: self::IDLE_TITLE);
     }
 
+    public function isIdle(): bool
+    {
+        return $this->windowTitle === self::IDLE_TITLE;
+    }
+
     public static function fromRow(array $row): self
     {
         $integer = static fn (string $column): ?int => isset($row[$column]) ? (int) $row[$column] : null;

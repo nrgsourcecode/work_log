@@ -7,7 +7,8 @@ namespace WorkLog\Chrome;
 use WorkLog\System\CommandRunner;
 
 /**
- * The local web server the Chrome extension posts to. It serves the public folder only.
+ * The local web server the Chrome extension posts to, which also serves the screenshots page. It serves the public
+ * folder only.
  */
 final readonly class BridgeServer
 {
@@ -15,28 +16,33 @@ final readonly class BridgeServer
 
     public function __construct(
         private CommandRunner $shell,
-        private string $extensionConfigPath,
+        private int $port,
         private string $documentRoot,
     ) {
     }
 
-    public function start(): void
+    /**
+     * Starts it in the background. It keeps running once this process ends, unless it is stopped.
+     *
+     * @return ?int its process id
+     */
+    public function start(): ?int
     {
         $command = sprintf(
-            '%s -S %s:%d -t %s > /dev/null 2>&1 &',
+            '%s -S %s:%d -t %s > /dev/null 2>&1 & echo $!',
             escapeshellarg(PHP_BINARY ?: 'php'),
             self::HOST,
-            $this->port(),
+            $this->port,
             escapeshellarg($this->documentRoot)
         );
 
-        $this->shell->run($command);
+        $processId = trim($this->shell->run($command)->lastLine());
+
+        return ctype_digit($processId) ? (int) $processId : null;
     }
 
-    private function port(): int
+    public function address(): string
     {
-        $config = json_decode((string) file_get_contents($this->extensionConfigPath), true);
-
-        return (int) $config['server']['port'];
+        return sprintf('http://%s:%d', self::HOST, $this->port);
     }
 }

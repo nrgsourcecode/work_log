@@ -8,6 +8,9 @@ use Closure;
 use PDO;
 use PDOException;
 use PDOStatement;
+use Pdo\Sqlite;
+use RuntimeException;
+use Throwable;
 use WorkLog\Config\SettingsFile;
 
 final class Database
@@ -21,12 +24,21 @@ final class Database
     {
     }
 
-    public static function mysql(SettingsFile $settingsFile): self
+    /**
+     * @param bool $testOnly true to connect only to a test database - see isTestDatabase(). Checked on every
+     *     connection, because the settings are read again each time.
+     * @throws RuntimeException on connecting, when $testOnly and the settings name another database
+     */
+    public static function mysql(SettingsFile $settingsFile, bool $testOnly = false): self
     {
-        return new self(static function () use ($settingsFile): PDO {
+        return new self(static function () use ($settingsFile, $testOnly): PDO {
             $settings = $settingsFile->load()->database();
+            $name = (string) ($settings['database'] ?? '');
+            if ($testOnly && !self::isTestDatabase($name)) {
+                throw new RuntimeException("The test mode only uses a database whose name ends in _test, and $settingsFile->path names \"$name\"");
+            }
 
-            $dsn = sprintf('mysql:host=%s;dbname=%s', $settings['host'] ?? 'localhost', $settings['database'] ?? '');
+            $dsn = sprintf('mysql:host=%s;dbname=%s', $settings['host'] ?? 'localhost', $name);
             if (!empty($settings['port'])) {
                 $dsn .= ';port=' . (int) $settings['port'];
             }
@@ -36,6 +48,51 @@ final class Database
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
         });
+    }
+
+    /**
+     * @param bool $writable false to open it read-only: a user can read a file only root may write
+     */
+    public static function sqlite(string $path, bool $writable): self
+    {
+        return new self(static fn (): PDO => PDO::connect('sqlite:' . $path, options: [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            // Another process may be writing; wait for it rather than fail.
+            PDO::ATTR_TIMEOUT => 10,
+            Sqlite::ATTR_OPEN_FLAGS => $writable ? Sqlite::OPEN_READWRITE | Sqlite::OPEN_CREATE : Sqlite::OPEN_READONLY,
+        ]));
+    }
+
+    /**
+     * A test database is one whose name ends in _test, such as work_log_test: the test mode uses no other.
+     */
+    public static function isTestDatabase(string $name): bool
+    {
+        return str_ends_with($name, '_test');
+    }
+
+    /**
+     * Runs $work in a transaction: all of it is kept, or none of it.
+     *
+     * @template T
+     * @param Closure(self): T $work
+     * @return T
+     */
+    public function transaction(Closure $work): mixed
+    {
+        $connection = $this->connection();
+        $connection->beginTransaction();
+        try {
+            $result = $work($this);
+            $connection->commit();
+
+            return $result;
+        } catch (Throwable $exception) {
+            if ($connection->inTransaction()) {
+                $connection->rollBack();
+            }
+            throw $exception;
+        }
     }
 
     /**
@@ -66,13 +123,24 @@ final class Database
     private function run(string $sql, array $parameters): PDOStatement
     {
         try {
-            $this->connection ??= ($this->connect)();
-            $statement = $this->connection->prepare($sql);
+            $statement = $this->connection()->prepare($sql);
             $statement->execute($parameters);
 
             return $statement;
         } catch (PDOException $exception) {
-            $this->connection = null;
+            // Not in a transaction: the transaction's own rollback needs the connection.
+            if (!$this->connection?->inTransaction()) {
+                $this->connection = null;
+            }
+            throw new DatabaseException($exception->getMessage(), 0, $exception);
+        }
+    }
+
+    private function connection(): PDO
+    {
+        try {
+            return $this->connection ??= ($this->connect)();
+        } catch (PDOException $exception) {
             throw new DatabaseException($exception->getMessage(), 0, $exception);
         }
     }

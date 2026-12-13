@@ -108,6 +108,18 @@ final readonly class BootRecord
         );
     }
 
+    public function chained(): ChainedRow
+    {
+        return new ChainedRow(
+            $this->id,
+            $this->hash,
+            $this->previousHash,
+            $this->recordedAt,
+            hash_equals(hash('sha256', $this->message()), $this->hash),
+            sprintf('Row %d (%s)', $this->id, self::displayTime($this->pressedAt)),
+        );
+    }
+
     public function signed(string $hash, string $signature): self
     {
         return new self($this->id, $this->bootId, $this->pressedAt, $this->firmwareMs, $this->confirmed, $this->source, $this->recordedAt, $this->previousHash, $hash, $signature);

@@ -1,0 +1,7 @@
+{
+  "uuid": "work-log-screenshot@work-log.local",
+  "name": "Work Log Screenshot",
+  "description": "Lets the work log take a screenshot of the focused window over D-Bus. GNOME Shell lets no other program do that on Wayland.",
+  "shell-version": ["50"],
+  "version": 1
+}

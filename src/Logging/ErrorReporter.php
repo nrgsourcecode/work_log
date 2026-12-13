@@ -8,13 +8,16 @@ use WorkLog\Desktop\Notifier;
 
 final readonly class ErrorReporter
 {
-    public function __construct(private Logger $logger, private Notifier $notifier)
+    /**
+     * @param string $title the notification's title, which tells the test mode's errors from the work log's
+     */
+    public function __construct(private Logger $logger, private Notifier $notifier, private string $title = 'An error occurred')
     {
     }
 
     public function report(string $error): void
     {
         $this->logger->log('Error', $error, true);
-        $this->notifier->notify('An error occurred', $error, 'error');
+        $this->notifier->notify($this->title, $error, 'error');
     }
 }

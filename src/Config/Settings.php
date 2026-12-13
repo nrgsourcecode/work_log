@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace WorkLog\Config;
 
+use WorkLog\Screenshots\ScreenshotLimits;
+
 final readonly class Settings
 {
     public function __construct(private array $values)
@@ -50,6 +52,23 @@ final readonly class Settings
         $database = $this->values['db'] ?? [];
 
         return is_array($database) ? $database : [];
+    }
+
+    public function screenshotLimits(): ScreenshotLimits
+    {
+        $screenshots = $this->values['screenshots'] ?? [];
+
+        return ScreenshotLimits::fromArray(is_array($screenshots) ? $screenshots : []);
+    }
+
+    /**
+     * @return ?string where to keep the screenshots, when set; the limits page does not change it
+     */
+    public function screenshotDirectory(): ?string
+    {
+        $directory = $this->values['screenshots']['directory'] ?? null;
+
+        return is_string($directory) && str_starts_with($directory, '/') ? rtrim($directory, '/') : null;
     }
 
     private function list(string $key): array

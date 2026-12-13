@@ -15,10 +15,15 @@ use WorkLog\System\JsonFile;
  * row before it, and that no row is missing - not even the newest, which the service's own copy of the last
  * row shows.
  *
- * The slow check, against the system log, for as long as it still holds the boot (the work log runs it every
- * hour, and reboot-history.php --check): every row must match the time worked out from the log, and the first
- * boot of every day in the log must have a row. That catches a row with a valid signature but a wrong time,
- * which only someone who read the secret key with sudo could make.
+ * The slow check, against the system log, for as long as it still holds the boot, and against the boot archive's
+ * copy of it after that (the work log runs it every hour, and reboot-history.php --check): every row must be of a
+ * boot in the log and match the time worked out from it, and the first boot of every day in the log must have a row.
+ * That catches a row with a valid signature but a wrong time, which only someone who read the secret key with sudo
+ * could make - as long as the log holds the boot: the archive is signed with the same key.
+ *
+ * And the timestamps from authorities outside this machine (BootTimestamps), which no key here can make: that each is
+ * of its row as the row is now, and in the slow check that each is signed by an authority, and those of the archive
+ * too. A row made or changed afterwards, even with the key, has no timestamp from before then.
  */
 final readonly class BootHistoryAudit
 {
@@ -36,6 +41,8 @@ final readonly class BootHistoryAudit
         private BootSignature $signature,
         private JsonFile $chainState,
         private JournalBoots $journal,
+        private BootArchive $archive,
+        private BootTimestamps $timestamps,
         private Clock $clock,
         private FirstBootOfDay $firstBootOfDay,
     ) {
@@ -51,7 +58,32 @@ final readonly class BootHistoryAudit
         $records = $this->repository->all();
         [$verified, $problems] = $this->verify($records);
 
-        return [...$problems, ...$this->compareWithJournal($records, $verified)];
+        return [...$problems, ...$this->timestamps($records, true)[1], ...$this->compareWithJournal($records, $verified)];
+    }
+
+    /**
+     * Which timestamp covers each row, and the problems with them.
+     *
+     * @param list<BootRecord> $records every row, in the order they were recorded
+     * @param bool $slow the slow check: each timestamp's signature too, and the boot archive's timestamps
+     * @return array{array<int, array{authority: string, token: TimestampToken}>, list<string>} by row id, the
+     *     timestamp that covers it; and the problems
+     */
+    public function timestamps(array $records, bool $slow): array
+    {
+        // A row with no timestamp for a day is a problem only once the service has had time to get one in this boot:
+        // the machine may have been offline, or off, since.
+        $unstampedBefore = $this->clock->uptime() >= self::RECORDING_GRACE_SECONDS
+            ? $this->clock->wallTime() - BootTimestamps::MAX_UNSTAMPED_SECONDS
+            : null;
+        $rows = array_map(static fn (BootRecord $record): ChainedRow => $record->chained(), $records);
+        [$covered, $problems] = $this->timestamps->check(BootTimestamps::BOOTS, 'Rows', $rows, $slow, $unstampedBefore);
+        if ($slow) {
+            [, $archiveProblems] = $this->timestamps->check(BootTimestamps::ARCHIVE, 'Archived boots', $this->archive->chainedRows(), true, $unstampedBefore);
+            $problems = [...$problems, ...$archiveProblems];
+        }
+
+        return [$covered, $problems];
     }
 
     /**
@@ -133,17 +165,24 @@ final readonly class BootHistoryAudit
             }
         }
 
+        // A boot from before then may be one the log deleted before the archive was there to keep it.
+        $knownFrom = $boots === [] ? null : min(array_map(static fn (MeasuredBoot $boot): float => $boot->pressedAt, $boots));
+
         $problems = [];
         foreach ($verified as $record) {
-            $problem = isset($bootsById[$record->bootId])
-                ? $this->mismatch($record, $bootsById[$record->bootId], isset($confirmedBoots[$record->bootId]))
-                : null;
+            if (isset($bootsById[$record->bootId])) {
+                $problem = $this->mismatch($record, $bootsById[$record->bootId], isset($confirmedBoots[$record->bootId]));
+            } elseif ($knownFrom !== null && BootRecord::timestamp($record->pressedAt) > $knownFrom) {
+                $problem = sprintf('Row %d (%s) is of a boot that neither the system log nor the boot archive has, though they go back further.', $record->id, BootRecord::displayTime($record->pressedAt));
+            } else {
+                $problem = null;
+            }
             if ($problem !== null) {
                 $problems[] = $problem;
             }
         }
 
-        return [...$problems, ...$this->unrecordedBoots($records, $boots)];
+        return [...$problems, ...$this->unrecordedBoots($records, $boots), ...$this->journal->archiveProblems()];
     }
 
     /**
@@ -161,8 +200,9 @@ final readonly class BootHistoryAudit
             return null;
         }
 
+        $log = $boot->archived ? 'the boot archive' : 'the system log';
         if ($record->confirmed && !$boot->confirmed) {
-            return sprintf('Row %d (%s) says NTP checked the clock, but the system log has no NTP entry for that boot.', $record->id, BootRecord::displayTime($record->pressedAt));
+            return sprintf('Row %d (%s) says NTP checked the clock, but %s has no NTP entry for that boot.', $record->id, BootRecord::displayTime($record->pressedAt), $log);
         }
 
         // Where the log does not say how long the firmware ran, the row's firmware time is taken as it is.
@@ -173,9 +213,10 @@ final readonly class BootHistoryAudit
         }
 
         return sprintf(
-            'Row %d says the button was pressed at %s, but the system log says %s.',
+            'Row %d says the button was pressed at %s, but %s says %s.',
             $record->id,
             BootRecord::displayTime($record->pressedAt, true),
+            $log,
             BootRecord::displayTime(BootRecord::formatTime($pressedAt), true)
         );
     }
